@@ -1,0 +1,56 @@
+name: render
+# Renders one Blender shot split across parallel runners (free on a public repo), then joins the frames into an MP4.
+#   gh workflow run render -f script=freeze_strike -f motion=data/condo-0020.json -f preview=true
+on:
+  workflow_dispatch:
+    inputs:
+      script: { description: "blender/<script>.py", default: freeze_strike }
+      motion: { description: "motion file", default: data/condo-0020.json }
+      args: { description: "extra script flags", default: "" }
+      preview: { description: "low-res, low-sample, every 3rd frame", type: boolean, default: true }
+      shards: { description: "parallel runners (max 20)", default: "6" }
+      name: { description: "output name", default: shot }
+
+concurrency: { group: "render-${{ inputs.name }}", cancel-in-progress: true }
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs: { idx: "${{ steps.p.outputs.idx }}" }
+    steps:
+      - id: p
+        run: echo "idx=$(seq 0 $(( ${{ inputs.shards }} - 1 )) | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy: { fail-fast: true, matrix: { i: "${{ fromJson(needs.plan.outputs.idx) }}" } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with: { path: ~/.cache/motion-lab-blender, key: blender-5.2.3 }
+      - name: render shard
+        run: |
+          flags="--motion ${{ inputs.motion }} --shard ${{ matrix.i }}/${{ inputs.shards }} ${{ inputs.args }}"
+          [ "${{ inputs.preview }}" = "true" ] && flags="$flags --preview"
+          bash blender/cloud.sh render "${{ inputs.script }}" out $flags 2>&1 | grep -vE "^Fra:|Sample [0-9]" | tail -40
+          ls out/frames | wc -l
+      - uses: actions/upload-artifact@v4
+        with: { name: "frames-${{ matrix.i }}", path: out/frames, retention-days: 7 }
+
+  assemble:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "frames-*", path: frames, merge-multiple: true }
+      - name: join
+        run: |
+          mkdir seq; n=0
+          for f in $(ls frames/*.png | sort); do n=$((n+1)); cp "$f" "seq/$(printf %04d $n).png"; done
+          fps=30; [ "${{ inputs.preview }}" = "true" ] && fps=10
+          ffmpeg -loglevel error -framerate $fps -i seq/%04d.png -c:v libx264 -pix_fmt yuv420p -crf 16 "${{ inputs.name }}.mp4"
+          echo "$n frames -> ${{ inputs.name }}.mp4"
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ inputs.name }}", path: "${{ inputs.name }}.mp4", retention-days: 30 }
