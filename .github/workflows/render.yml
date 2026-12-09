@@ -47,6 +47,7 @@ jobs:
         with: { pattern: "frames-*", path: frames, merge-multiple: true }
       - name: join
         run: |
+          command -v ffmpeg > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null; }
           mkdir seq; n=0
           for f in $(ls frames/*.png | sort); do n=$((n+1)); cp "$f" "seq/$(printf %04d $n).png"; done
           fps=30; [ "${{ inputs.preview }}" = "true" ] && fps=10
