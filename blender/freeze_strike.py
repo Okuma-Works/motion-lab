@@ -25,7 +25,7 @@ SHOT = dict(
     hold=2.2,          # frozen seconds (camera orbits)
     run_out=1.6,       # real-time seconds after
     creep=0.03,        # motion seconds that still pass during the hold (keeps it alive)
-    orbit_deg=150, trail_s=0.35,
+    orbit_deg=150, trail_s=0.6,
 )
 
 
@@ -145,7 +145,7 @@ lp = nt.nodes.new("ShaderNodeLightPath"); env = nt.nodes.new("ShaderNodeTexEnvir
 bg_env = nt.nodes.new("ShaderNodeBackground"); bg_cam = nt.nodes.new("ShaderNodeBackground")
 hdri = os.path.join(HERE, "assets", "studio.hdr")
 if os.path.exists(hdri): env.image = bpy.data.images.load(hdri)
-nt.links.new(env.outputs[0], bg_env.inputs[0]); bg_env.inputs[1].default_value = 1.4
+nt.links.new(env.outputs[0], bg_env.inputs[0]); bg_env.inputs[1].default_value = 0.9
 bg_cam.inputs[0].default_value = (0.006, 0.007, 0.01, 1)
 nt.links.new(lp.outputs["Is Camera Ray"], mix.inputs[0])
 nt.links.new(bg_env.outputs[0], mix.inputs[1]); nt.links.new(bg_cam.outputs[0], mix.inputs[2])
@@ -153,7 +153,7 @@ nt.links.new(mix.outputs[0], out.inputs[0])
 
 # floor: black mirror with a faint wet roughness
 bpy.ops.mesh.primitive_plane_add(size=60, location=(0, 0, 0))
-floor = bpy.context.object; fm, _ = principled("floor", (0.01, 0.01, 0.012), 0.0, 0.12, **{"Specular IOR Level": 0.8})
+floor = bpy.context.object; fm, _ = principled("floor", (0.004, 0.004, 0.005), 0.0, 0.22, **{"Specular IOR Level": 0.25})
 floor.data.materials.append(fm)
 
 # coloured strip lights (seen in the chrome and the floor)
@@ -178,7 +178,7 @@ empties = {}
 for n in names:
     e = bpy.data.objects.new("j_" + n, None); sc.collection.objects.link(e); empties[n] = e
     h = fighter.modifiers.new("hook_" + n, "HOOK"); h.object = e; h.vertex_indices_set([names.index(n)])
-skin = fighter.modifiers.new("skin", "SKIN")
+skin = fighter.modifiers.new("skin", "SKIN"); skin.use_smooth_shade = True
 for i, n in enumerate(names):
     r = RADIUS[n.split("_", 1)[-1]]
     mesh.skin_vertices[0].data[i].radius = (r, r)
@@ -200,12 +200,12 @@ def trail(side, rgb):
     steps = int((m1 - m0) * MF)
     pts = [rig_points(m0 + i / MF)[side + "_fist"] for i in range(steps + 1)]
     cu = bpy.data.curves.new("trail_" + side, "CURVE"); cu.dimensions = "3D"
-    cu.bevel_depth = 0.014; cu.bevel_resolution = 3; cu.use_fill_caps = True
+    cu.bevel_depth = 0.02; cu.bevel_resolution = 3; cu.use_fill_caps = True
     sp = cu.splines.new("POLY"); sp.points.add(len(pts) - 1)
     for p, q in zip(sp.points, pts): p.co = (*q, 1)
     cu.bevel_factor_mapping_start = "SPLINE"; cu.bevel_factor_mapping_end = "SPLINE"
     o = bpy.data.objects.new("trail_" + side, cu); sc.collection.objects.link(o)
-    o.data.materials.append(emission_mat("trail_" + side, rgb, 18))
+    o.data.materials.append(emission_mat("trail_" + side, rgb, 40))
     span = m1 - m0
     for f in range(1, N_FRAMES + 1):
         m = motion_time((f - 1) / FPS)
@@ -248,6 +248,7 @@ for f, v in [(1, 0), (F_HIT - 1, 0), (F_HIT + 3, 0.55), (F_END_HOLD, 1.0), (N_FR
 shards.hide_render = False
 for f, h in [(1, True), (F_HIT - 1, True), (F_HIT, False)]:
     shards.hide_render = h; shards.keyframe_insert("hide_render", frame=f)
+for f, h in [(1, True), (F_HIT - 1, True), (F_HIT, False), (F_END_HOLD, True)]:
     ring.hide_render = h; ring.keyframe_insert("hide_render", frame=f)
 
 bpy.ops.object.light_add(type="POINT", location=fist); flash = bpy.context.object
