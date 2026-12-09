@@ -76,6 +76,7 @@ def main():
 
     json.dump({"fps": fps, "frames": len(bl), "start": a.start, "source": os.path.basename(a.video),
                "missing_frames": missing, "joints": NAMES,
+               "width": W, "height": H, "img": np.round(savgol_filter(p, max(5, int(fps * 0.05) | 1), 2, axis=0), 1).tolist(),
                "visibility": np.round(v, 3).tolist(), "pos": np.round(bl, 4).tolist()}, open(a.out, "w"))
     print(f"{len(bl)} frames @ {fps:.2f} fps, {missing} without a pose, mean visibility {v.mean():.2f}")
 
