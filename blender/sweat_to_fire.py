@@ -177,6 +177,11 @@ PH = 36.0 * D_END / LENS_END; PW = PH * 9 / 16; Z_END = PH / 2 + 0.002          
 AVG = (1.0, 0.45, 0.12)
 if NEXT and not FIRE:
     nimg = bpy.data.images.load(os.path.abspath(NEXT))
+    IS_MOVIE = NEXT.lower().endswith((".mp4", ".mov", ".mkv"))
+    if IS_MOVIE: nimg.source = "MOVIE"
+    def movie(nd):
+        if IS_MOVIE:
+            iu = nd.image_user; iu.frame_start = 1; iu.frame_duration = N + 30; iu.frame_offset = 0; iu.use_auto_refresh = True
     try:
         import numpy as _np
         _a = _np.array(nimg.pixels[:], dtype=_np.float32).reshape(-1, 4)[:, :3].mean(axis=0); AVG = tuple(float(x) for x in _a / max(_a.max(), 1e-3))
@@ -190,7 +195,7 @@ if NEXT and not FIRE:
     mp.inputs["Scale"].default_value = (EXT, EXT, 1); mp.inputs["Location"].default_value = (0.5 - 0.5 * EXT, 0.5 - 0.5 * EXT, 0)
     link(pn, tcn.outputs["UV"], mp.inputs["Vector"]); link(pn, mp.outputs["Vector"], ti.inputs["Vector"])
     em = node(pn, "ShaderNodeEmission"); setv(em, "Strength", 1.0); po = node(pn, "ShaderNodeOutputMaterial")
-    link(pn, ti.outputs["Color"], em.inputs["Color"]); link(pn, em.outputs[0], po.inputs[0]); pl.data.materials.append(pm)
+    movie(ti); link(pn, ti.outputs["Color"], em.inputs["Color"]); link(pn, em.outputs[0], po.inputs[0]); pl.data.materials.append(pm)
 
 # a small copy of the clip staged just behind the drop, seen ONLY through the glass (camera + reflections can't see it):
 # this is what makes the inverted next clip legible inside the bead, like a lit screen behind a macro set-piece
@@ -200,7 +205,7 @@ if NEXT and not FIRE:
     sm_ = bpy.data.materials.new("stage"); sm_.use_nodes = True; sn = sm_.node_tree; sn.nodes.clear()
     sti = node(sn, "ShaderNodeTexImage"); sti.image = nimg; sem = node(sn, "ShaderNodeEmission"); setv(sem, "Strength", 3.5)
     stc = node(sn, "ShaderNodeTexCoord"); smp = node(sn, "ShaderNodeMapping"); smp.inputs["Scale"].default_value = (0.5, 0.5, 1); smp.inputs["Location"].default_value = (0.27, 0.20, 0)
-    link(sn, stc.outputs["UV"], smp.inputs["Vector"]); link(sn, smp.outputs["Vector"], sti.inputs["Vector"]); so = node(sn, "ShaderNodeOutputMaterial")
+    movie(sti); link(sn, stc.outputs["UV"], smp.inputs["Vector"]); link(sn, smp.outputs["Vector"], sti.inputs["Vector"]); so = node(sn, "ShaderNodeOutputMaterial")
     link(sn, sti.outputs["Color"], sem.inputs["Color"]); link(sn, sem.outputs[0], so.inputs[0]); st.data.materials.append(sm_)
     st.visible_camera = arg("--stage-visible", flag=True); st.visible_glossy = False; st.visible_shadow = False
 
