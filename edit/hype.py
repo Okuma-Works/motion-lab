@@ -16,7 +16,8 @@ A = ap.parse_args()
 
 FPS = 30; W, H = (540, 960) if A.preview else (1080, 1920); S = W / 1080.0
 LEAD = 0.10                                   # a cut lands this long before the beat; the punch lands ON the beat
-BUILD_BEATS, DROP_BEATS, TAIL_BEATS = 8, 24, 2
+BUILD_BEATS, DROP_BEATS, TAIL_BEATS = int(os.environ.get("BUILD", 8)), int(os.environ.get("DROP", 24)), 2
+KEY_REL = (0, 8, 16) if DROP_BEATS >= 24 else (0, 6, 12)
 
 B = json.load(open(A.beats)); grid = B["grid"]; bd = B["beat_dur"]
 b0 = max(B["drop_beat"] - BUILD_BEATS, 0)
@@ -76,7 +77,7 @@ for i, c in enumerate(build):
     shots.append(dict(c=c, beat=b0 + 2 * i, nb=2, power=0.45 + 0.04 * i, heat=0.5, kind="build"))
 rel, ki, ni = 0, 0, 0
 while rel < DROP_BEATS - 3:
-    if rel in (0, 8, 16) and ki < len(key_ms):                          # key moments get 2 beats so the slow-mo can breathe
+    if rel in KEY_REL and ki < len(key_ms):                          # key moments get 2 beats so the slow-mo can breathe
         shots.append(dict(c=key_ms[ki], beat=b0 + BUILD_BEATS + rel, nb=2, power=1.3, heat=0.5, kind="key")); ki += 1; rel += 2
     else:
         shots.append(dict(c=normal_ms[ni], beat=b0 + BUILD_BEATS + rel, nb=1, power=1.0, heat=0.5, kind="drop")); ni += 1; rel += 1
