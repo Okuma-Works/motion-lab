@@ -16,7 +16,7 @@ A = ap.parse_args()
 
 FPS = 30; W, H = (540, 960) if A.preview else (1080, 1920); S = W / 1080.0
 LEAD = 0.10                                   # a cut lands this long before the beat; the punch lands ON the beat
-BUILD_BEATS, DROP_BEATS, TAIL_BEATS = 16, 24, 2
+BUILD_BEATS, DROP_BEATS, TAIL_BEATS = 8, 24, 2
 
 B = json.load(open(A.beats)); grid = B["grid"]; bd = B["beat_dur"]
 b0 = max(B["drop_beat"] - BUILD_BEATS, 0)
@@ -25,8 +25,8 @@ T0 = grid[b0] - LEAD                          # audio time at output t = 0
 # ------------------------------------------------------------------ analyse clips: impact = peak of frame-to-frame energy
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "clip_analysis.json")
 cache = json.load(open(CACHE)) if os.path.exists(CACHE) else {}
-SKIP = ("warmup", "respect", "pushup", "lacing", "sitting")
-paths = sorted(p for p in glob.glob(os.path.join(A.clips, "*.mp4")) if not any(k in os.path.basename(p) for k in SKIP))
+SKIP = ("respect", "pushup", "lacing", "sitting")
+paths = sorted(p for p in glob.glob(os.path.join(A.clips, "*20261202*.mp4")) if not any(k in os.path.basename(p) for k in SKIP))   # Box gym only
 
 def analyse(p):
     cap = cv2.VideoCapture(p); fps = cap.get(cv2.CAP_PROP_FPS); prev = None; e = []
@@ -49,27 +49,46 @@ for p in paths:
 os.makedirs(os.path.dirname(CACHE), exist_ok=True); json.dump(cache, open(CACHE, "w"), indent=1)
 clips = [dict(path=p, name=os.path.basename(p), **cache[os.path.basename(p)]) for p in paths]
 
-# ------------------------------------------------------------------ casting: calm condo work in the build, the gym in the drop
-is_condo = lambda c: "condo" in c["name"] or "slowmo" in c["name"] or "20261125" in c["name"] or "20261127" in c["name"]
-condo = sorted([c for c in clips if is_condo(c)], key=lambda c: c["energy"])
-gym = sorted([c for c in clips if not is_condo(c)], key=lambda c: -c["energy"])
-n_build = BUILD_BEATS // 2
-build = condo[:n_build]
-rest_condo = [c for c in condo if c not in build][::-1]
-drop = gym + rest_condo
-need = DROP_BEATS
-while len(drop) < need: drop += gym
-drop = drop[:need]
-drop[0], drop[1] = (gym[1] if len(gym) > 1 else drop[0]), drop[0] if len(gym) > 1 else drop[1]   # strongest hit saved for the finish
-drop = drop[:need - 1] + [gym[0]]
+# ------------------------------------------------------------------ casting: quiet gym work in the build, the hardest hits in the drop
+CALM = ("warmup-walk", "warmup-ringside", "shadowbox-ringside", "partner-drill-wide", "sparring-stalk", "bag-slips", "partner-drill-side", "sparring-ring-wide")
+def moments(c):
+    hs = c.get("hits") or [dict(t=c["hit"], e=c["energy"])]
+    return [dict(c, hit=h["t"], energy=h["e"]) for h in hs]
+calm_clips = [c for c in clips if any(k in c["name"] for k in CALM)]
+build = []
+for c in sorted(calm_clips, key=lambda c: c["energy"]):
+    build.append(dict(c, hit=min(c["dur"] * 0.45, c["dur"] - 0.7)) if "warmup" in c["name"] else moments(c)[0])
+build = build[:BUILD_BEATS // 2]
+used = {b["name"] for b in build}
+hard_clips = [c for c in clips if c["name"] not in used]          # everything not spent in the build feeds the drop
+pool = [moments(c)[r] for r in range(2) for c in hard_clips if r < len(moments(c))]
+emax = max(m["energy"] for m in pool)
+pool = [m for m in pool if m["energy"] >= 0.22 * emax]; pool.sort(key=lambda m: -m["energy"])
+order, rest = [], pool[:]
+while rest and len(order) < DROP_BEATS:
+    pick = next((m for m in rest if all(m["name"] != o["name"] for o in order[-7:])), rest[0])
+    order.append(pick); rest.remove(pick)
+while len(order) < DROP_BEATS: order.append(order[len(order) % max(len(pool), 1)])
+final_m, key_ms, normal_ms = order[0], order[1:4], order[4:]       # strongest closes the edit; next 3 are the slow-mo moments
 
 shots = []
 for i, c in enumerate(build):
-    shots.append(dict(c=c, beat=b0 + 2 * i, nb=2, power=0.45 + 0.04 * i, heat=0.1 + 0.4 * i / n_build, kind="build"))
-for i, c in enumerate(drop):
-    last = i == len(drop) - 1
-    shots.append(dict(c=c, beat=b0 + BUILD_BEATS + i, nb=TAIL_BEATS + 1 if last else 1, power=1.7 if last else 1.0,
-                      heat=0.62 + 0.38 * i / len(drop), kind="final" if last else "drop"))
+    shots.append(dict(c=c, beat=b0 + 2 * i, nb=2, power=0.45 + 0.04 * i, heat=0.5, kind="build"))
+rel, ki, ni = 0, 0, 0
+while rel < DROP_BEATS - 3:
+    if rel in (0, 8, 16) and ki < len(key_ms):                          # key moments get 2 beats so the slow-mo can breathe
+        shots.append(dict(c=key_ms[ki], beat=b0 + BUILD_BEATS + rel, nb=2, power=1.3, heat=0.5, kind="key")); ki += 1; rel += 2
+    else:
+        shots.append(dict(c=normal_ms[ni], beat=b0 + BUILD_BEATS + rel, nb=1, power=1.0, heat=0.5, kind="drop")); ni += 1; rel += 1
+shots.append(dict(c=final_m, beat=b0 + BUILD_BEATS + rel, nb=TAIL_BEATS + 1, power=1.7, heat=0.5, kind="final"))
+
+def mean_at(c):
+    cap = cv2.VideoCapture(c["path"]); cap.set(cv2.CAP_PROP_POS_FRAMES, int(c["hit"] * c["fps"])); ok, f = cap.read()
+    if not ok: cap.set(cv2.CAP_PROP_POS_FRAMES, 0); ok, f = cap.read()
+    return cv2.resize(f, (135, 240)).reshape(-1, 3).mean(axis=0)
+for s_ in shots: s_["mean"] = mean_at(s_["c"])
+TARGET = np.median([s_["mean"] for s_ in shots], axis=0)                       # colour-match every clip to the group
+for s_ in shots: s_["gain"] = np.clip((TARGET / s_["mean"]) ** 0.75, 0.82, 1.22).astype(np.float32)
 for s in shots:
     s["t0"] = grid[s["beat"]] - LEAD - T0; s["t1"] = grid[s["beat"] + s["nb"]] - LEAD - T0
 TOTAL = shots[-1]["t1"] + 0.15
@@ -77,7 +96,8 @@ N = int(math.ceil(TOTAL * FPS))
 
 # ------------------------------------------------------------------ time map: real speed in, hit-stop, slow-mo, ramp back up
 def make_g(kind):
-    hold, slow, fast, slow_len = (0.05, 0.55, 1.1, 0.30) if kind == "build" else (0.07, 0.30, 1.25, 0.36)
+    hold, slow, fast, slow_len = {"build": (0.0, 1.0, 1.0, 0.0), "drop": (0.033, 0.78, 1.12, 0.12),
+                                  "key": (0.07, 0.30, 1.25, 0.40), "final": (0.07, 0.28, 1.25, 0.44)}[kind]
     dt = 1 / 600; taus = np.arange(-0.6, 3.5, dt); sp = np.ones_like(taus)
     sp[(taus >= 0) & (taus < hold)] = 0.0
     m = (taus >= hold) & (taus < hold + slow_len); sp[m] = slow
@@ -85,28 +105,28 @@ def make_g(kind):
     sp[taus >= hold + slow_len + 0.30] = fast
     g = np.concatenate([[0], np.cumsum(sp[:-1] * dt)]); g -= np.interp(0, taus, g)
     return lambda tau: float(np.interp(tau, taus, g))
-G = {k: make_g(k) for k in ("build", "drop", "final")}
+G = {k: make_g(k) for k in ("build", "drop", "key", "final")}
 
 # ------------------------------------------------------------------ look
 yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
-VIG = (1 - 0.42 * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2).astype(np.float32)[..., None]
+VIG = (1 - 0.30 * (((xx - W / 2) / (W / 2)) ** 2 + ((yy - H / 2) / (H / 2)) ** 2) / 2).astype(np.float32)[..., None]
 rng = np.random.default_rng(7)
 GRAIN = [rng.normal(0, 4.5, (H, W, 1)).astype(np.float32) for _ in range(6)]
 CURVE = np.clip(((np.arange(256) / 255.0 - 0.035) / 0.965), 0, 1)
-CURVE = np.clip(0.5 + (CURVE - 0.5) * 1.20, 0, 1) * 255.0
+CURVE = np.clip(0.5 + (CURVE - 0.5) * 1.14, 0, 1) * 255.0
 CURVE = CURVE.astype(np.uint8)
 
-def grade(img, heat):
-    f = img.astype(np.float32) / 255.0
-    gray = (0.114 * f[..., 0] + 0.587 * f[..., 1] + 0.299 * f[..., 2])[..., None]
-    f = gray + (f - gray) * (0.55 + 0.62 * heat)
-    cold = np.array([1.07, 1.01, 0.92], np.float32); warm = np.array([0.90, 1.0, 1.10], np.float32)    # BGR
-    f = f * (cold * (1 - heat) + warm * heat)
-    f = np.clip(f, 0, 1)
+def grade(img, gain):
+    f = np.clip(img.astype(np.float32) / 255.0 * gain, 0, 1)
+    luma = (0.114 * f[..., 0] + 0.587 * f[..., 1] + 0.299 * f[..., 2])[..., None]
+    f = luma + (f - luma) * 1.06
+    w = np.clip((luma - 0.25) / 0.5, 0, 1); w = w * w * (3 - 2 * w)
+    shadow = np.array([1.045, 1.010, 0.965], np.float32); high = np.array([0.965, 1.0, 1.045], np.float32)   # BGR: teal shadows, warm highlights
+    f = np.clip(f * (shadow * (1 - w) + high * w), 0, 1)
     out = cv2.LUT((f * 255).astype(np.uint8), CURVE).astype(np.float32)
     small = cv2.resize(out, (max(W // 8, 1), max(H // 8, 1)), interpolation=cv2.INTER_AREA)
-    hi = np.clip(small - 170, 0, None); hi = cv2.GaussianBlur(hi, (0, 0), 6)
-    out += cv2.resize(hi, (W, H), interpolation=cv2.INTER_LINEAR) * (0.55 + 0.5 * heat)
+    hi = np.clip(small - 175, 0, None); hi = cv2.GaussianBlur(hi, (0, 0), 6)
+    out += cv2.resize(hi, (W, H), interpolation=cv2.INTER_LINEAR) * 0.7
     return out * VIG
 
 def affine(img, z, dx, dy, rot):
@@ -169,8 +189,7 @@ for k in range(N):
     fi = si_f = int(round((t - s["t0"]) * FPS)); to_end = int(round((s["t1"] - t) * FPS))
     if si > 0 and fi < 3: frame = whip(frame, fi, False, 1 if si % 2 else -1)
     elif si < len(shots) - 1 and 1 <= to_end <= 3: frame = whip(frame, to_end - 1, True, 1 if (si + 1) % 2 else -1)
-    heat = s["heat"] + (shots[min(si + 1, len(shots) - 1)]["heat"] - s["heat"]) * (u / max(s["t1"] - s["t0"], 0.2))
-    out = grade(frame, heat)
+    out = grade(frame, s["gain"])
     if 0 <= kf < 3:                                                         # flash
         a_ = [0.55, 0.28, 0.10][kf] * min(p, 1.3) * (1.0 if s["kind"] != "build" else 0.5)
         out = out * (1 - a_) + 255 * a_
